@@ -1,0 +1,9 @@
+{
+  "required": true,
+  "package": "space.ajcool.anvildisenchant.mixins",
+  "compatibilityLevel": "JAVA_25",
+  "mixins": ["AnvilBlockMixin"],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}
