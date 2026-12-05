@@ -1,39 +1,92 @@
 plugins {
-	id 'net.fabricmc.fabric-loom' version "${loom_version}"
+    id 'net.fabricmc.fabric-loom' version "${loom_version}" apply false
+    id 'net.neoforged.moddev' version "${moddevgradle_version}" apply false
 }
 
-repositories {
-	maven { url = 'https://pkgs.dev.azure.com/djtheredstoner/DevAuth/_packaging/public/maven/v1' }
-}
+def devArgs = [:]
+def envFile = providers.fileContents(layout.projectDirectory.file('.env')).getAsText()
 
-loom {
-	// DevAuth logs runClient into a real Microsoft account from ~/.devauth. First run prints a login link.
-	runs { client { vmArgs '-Ddevauth.enabled=true', '-Ddevauth.account=main' } }
-}
+if (envFile.isPresent()) {
+	envFile.get().readLines().each() { line ->
+		def entry = line.trim()
 
-dependencies {
-	minecraft "com.mojang:minecraft:${project.minecraft_version}"
-	implementation "net.fabricmc:fabric-loader:${project.loader_version}"
-	implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
-
-	runtimeOnly "me.djtheredstoner:DevAuth-fabric:${project.devauth_version}"
-}
-
-processResources {
-	def version = project.version
-	inputs.property "version", version
-
-	filesMatching("fabric.mod.json") {
-		expand "version": version
+		if (entry && !entry.startsWith('#') && entry.contains('=')) {
+			def split = entry.indexOf('=')
+			devArgs[entry.substring(0, split).trim()] = entry.substring(split + 1).trim()
+		}
 	}
 }
 
-tasks.withType(JavaCompile).configureEach {
-	it.options.release = 25
+// Don't pass any args if the .env hasn't been created, or if the entries are invalid.
+ext.devClientArgs = (devArgs.username && devArgs.uuid) ? ['--username', devArgs.username, '--uuid', devArgs.uuid] : []
+
+subprojects {
+    apply plugin: 'java-library'
+
+	version = "${mod_version}+${minecraft_version}"
+
+    base {
+		archivesName = "${mod_id}-${project.name}"
+	}
+
+    java {
+		withSourcesJar()
+	}
+
+    tasks.withType(JavaCompile).configureEach {
+		options.release = java_version.toInteger()
+	}
+
+	// Provide our common properties to processed files.
+    processResources {
+        def props = [
+				mod_version            : mod_version,
+                minecraft_version      : minecraft_version,
+				fabric_version         : fabric_version,
+                fabric_loader_version  : fabric_loader_version,
+                neoforge_version       : neoforge_version,
+				neoforge_loader_version: neoforge_loader_version,
+                mod_id                 : mod_id,
+                mod_name               : mod_name,
+                mod_author             : mod_author,
+                mod_description        : mod_description,
+                license                : license,
+                java_version           : java_version
+        ]
+
+		filesMatching(['fabric.mod.json', '*.mixins.json', 'META-INF/neoforge.mods.toml', 'META-INF/mods.toml']) {
+			expand(props)
+		}
+
+		inputs.properties(props)
+    }
 }
 
-java {
-	withSourcesJar()
-	sourceCompatibility = JavaVersion.VERSION_25
-	targetCompatibility = JavaVersion.VERSION_25
+// Independently copy resources and compile common into each loader's subproject.
+configure(subprojects - project(':common')) {
+	configurations {
+		commonJava { canBeResolved = true; canBeConsumed = false }
+		commonResources { canBeResolved = true; canBeConsumed = false }
+	}
+
+	dependencies {
+		commonJava(project(path: ':common', configuration: 'commonJava'))
+		commonResources(project(path: ':common', configuration: "commonResources"))
+	}
+
+	tasks.named('compileJava') {
+		dependsOn(configurations.commonJava)
+		source(configurations.commonJava)
+	}
+
+	processResources {
+		dependsOn(configurations.commonResources)
+		from(configurations.commonResources)
+	}
+
+	tasks.named('sourcesJar') {
+		dependsOn(configurations.commonJava, configurations.commonResources)
+		from(configurations.commonJava)
+		from(configurations.commonResources)
+	}
 }

@@ -28,8 +28,9 @@ bin/
 
 *.DS_Store
 
-# fabric
+# mod
 
+.env
 run/
 
 # java

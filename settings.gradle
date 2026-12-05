@@ -1,8 +1,12 @@
 pluginManagement {
 	repositories {
 		maven {
-			name = 'Fabric'
+			name = 'Fabric Maven'
 			url = 'https://maven.fabricmc.net/'
+		}
+		maven {
+			name = 'NeoForge Maven'
+			url = 'https://maven.neoforged.net/releases/'
 		}
 		mavenCentral()
 		gradlePluginPortal()
@@ -10,3 +14,5 @@ pluginManagement {
 }
 
 rootProject.name = 'anvil_disenchant'
+
+include('common', 'fabric', 'neoforge')
