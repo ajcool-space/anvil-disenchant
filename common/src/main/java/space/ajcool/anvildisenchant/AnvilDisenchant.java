@@ -13,11 +13,14 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.item.enchantment.EnchantmentHelper;
 import net.minecraft.world.item.enchantment.EnchantmentInstance;
+import net.minecraft.world.item.enchantment.ItemEnchantments;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LevelEvent;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+import org.jspecify.annotations.NonNull;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -52,21 +55,103 @@ public class AnvilDisenchant
 
     public static void crush(Level level, BlockPos pos, BlockState state, FallingBlockEntity entity)
     {
+        // Check that we're on the server, otherwise return early.
         if (!(level instanceof ServerLevel serverLevel)) return;
 
+        // The anvil has to fall at least two blocks.
         int fallDistance = entity.getStartPos().getY() - pos.getY();
         if (fallDistance <= 1) return;
 
+        // The block the anvil is falling onto something with a blast resistance equal to obsidian or higher.
         BlockState below = level.getBlockState(pos.below());
-
-        if (!(below.is(Blocks.OBSIDIAN)) && !(below.is(Blocks.CRYING_OBSIDIAN))) return;
+        if (below.getBlock().getExplosionResistance() < Blocks.OBSIDIAN.getExplosionResistance()) return;
 
         AABB crushArea = new AABB(pos);
         crushArea = crushArea.inflate(1, 1, 1);
 
         List<ItemEntity> crushedItems = serverLevel.getEntitiesOfClass(ItemEntity.class, crushArea);
 
-        List<ItemEntity> books = new ArrayList<>();
+        // If there are no enchanted items, return.
+        List<ItemEntity> enchantedItems = getEnchantedItemEntities(crushedItems);
+        if (enchantedItems.isEmpty()) return;
+
+        // If there are more than 1 enchanted items, break the anvil.
+        if (enchantedItems.size() > 1)
+        {
+            breakAnvil(level, pos, state, entity, serverLevel);
+            return;
+        }
+
+        // There should only be one enchanted item, so we can just get the first entry.
+        ItemEntity enchantedItemEntity = enchantedItems.getFirst();
+        ItemStack enchantedItem = enchantedItemEntity.getItem().copy();
+
+        ItemEnchantments enchantments = EnchantmentHelper.getEnchantmentsForCrafting(enchantedItem);
+
+        // I really liked lambdas when they were introduced in Java 8... I think we've gone too far though.
+        List<Holder<Enchantment>> validEnchantments = enchantments.keySet().stream()
+                .filter(e -> !e.is(EnchantmentTags.CURSE))
+                .toList();
+
+        List<ItemEntity> books = crushedItems.stream()
+                .filter(e -> e.getItem().is(Items.BOOK))
+                .toList();
+
+        int bookCount = books.stream()
+                .mapToInt(b -> b.getItem().getCount())
+                .sum();
+
+        // If there are not enough books for the enchantments on the item, break the anvil.
+        // If the item contains an enchantment higher than the height the anvil is falling, break the anvil.
+        if (bookCount < validEnchantments.size() || fallDistance < getMaxEnchantLevel(enchantments, validEnchantments))
+        {
+            breakAnvil(level, pos, state, entity, serverLevel);
+            return;
+        }
+
+        Vec3 newPos = Vec3.upFromBottomCenterOf(pos, 0.8);
+
+        for (Holder<Enchantment> validEnchantment : validEnchantments)
+        {
+            ItemEntity bookItemEntity = books.stream().filter(Entity::isAlive).findFirst().orElse(null);
+            if (bookItemEntity == null) return;
+
+            int enchantmentLevel = enchantments.getLevel(validEnchantment);
+
+            EnchantmentHelper.updateEnchantments(enchantedItem, e -> e.removeIf(validEnchantment::equals));
+
+            ItemStack bookStack = bookItemEntity.getItem().copy();
+            bookStack.shrink(1);
+
+            if (bookStack.isEmpty()) bookItemEntity.discard();
+            else bookItemEntity.setItem(bookStack);
+
+            EnchantmentInstance enchantmentInstance = new EnchantmentInstance(validEnchantment, enchantmentLevel);
+            ItemStack newBook = EnchantmentHelper.createBook(enchantmentInstance);
+            ItemEntity newItemEntity = new ItemEntity(level, newPos.x, newPos.y, newPos.z, newBook);
+
+            newItemEntity.setDefaultPickUpDelay();
+
+            level.addFreshEntity(newItemEntity);
+        }
+
+        boolean hasACurse = enchantments.keySet().stream().anyMatch(e -> e.is(EnchantmentTags.CURSE));
+        if (enchantedItem.is(Items.ENCHANTED_BOOK) && !hasACurse)
+        {
+            // Only transmute the book into a normal one if there aren't any curses left on it.
+            enchantedItem = enchantedItem.transmuteCopy(Items.BOOK);
+        }
+
+        enchantedItem.set(DataComponents.REPAIR_COST, 0);
+        enchantedItemEntity.setPos(newPos);
+        enchantedItemEntity.setItem(enchantedItem);
+
+        // Borrow the jump that new item entities get.
+        enchantedItemEntity.push(level.getRandom().nextDouble() * 0.2 - 0.1, 0.2, level.getRandom().nextDouble() * 0.2 - 0.1);
+    }
+
+    private static @NonNull List<ItemEntity> getEnchantedItemEntities(List<ItemEntity> crushedItems)
+    {
         List<ItemEntity> enchantedItems = new ArrayList<>();
 
         for (ItemEntity crushedItem : crushedItems)
@@ -77,80 +162,24 @@ public class AnvilDisenchant
             List<Holder<Enchantment>> validEnchantments = enchantments.stream()
                     .filter(e -> !e.is(EnchantmentTags.CURSE)).toList();
 
-            if (validEnchantments.isEmpty())
-            {
-                if (itemStack.is(Items.BOOK)) books.add(crushedItem);
-                continue;
-            }
+            if (validEnchantments.isEmpty()) continue;
 
             enchantedItems.add(crushedItem);
         }
+        return enchantedItems;
+    }
 
-        // If there are no enchanted items, don't do anything.
-        if (enchantedItems.isEmpty()) return;
-
-        // If there are more than 1 enchanted items, break the anvil.
-        if (enchantedItems.size() > 1)
-        {
-            breakAnvil(level, pos, state, entity, serverLevel);
-            return;
-        }
-
-        ItemEntity enchantedItemEntity = enchantedItems.getFirst();
-        ItemStack enchantedItem = enchantedItemEntity.getItem().copy();
-
-        Set<Holder<Enchantment>> enchantments = EnchantmentHelper.getEnchantmentsForCrafting(enchantedItem).keySet();
-        List<Holder<Enchantment>> validEnchantments = enchantments.stream()
-                .filter(e -> !e.is(EnchantmentTags.CURSE)).toList();
-
-        int bookCount = 0;
-        for (ItemEntity b : books) bookCount += b.getItem().getCount();
-
-        // If there are not enough books for the enchantments on the item, break the anvil.
-        if (bookCount < validEnchantments.size())
-        {
-            breakAnvil(level, pos, state, entity, serverLevel);
-            return;
-        }
+    private static int getMaxEnchantLevel(ItemEnchantments enchantments, List<Holder<Enchantment>> validEnchantments)
+    {
+        int max = Integer.MIN_VALUE;
 
         for (Holder<Enchantment> validEnchantment : validEnchantments)
         {
-            ItemEntity bookItemEntity = books.stream().filter(Entity::isAlive).findFirst().orElse(null);
-            if (bookItemEntity == null) return;
-
-            int enchantmentLevel = EnchantmentHelper.getEnchantmentsForCrafting(enchantedItem).getLevel(validEnchantment);
-
-            if (fallDistance < enchantmentLevel)
-            {
-                breakAnvil(level, pos, state, entity, serverLevel);
-                return;
-            }
-
-            EnchantmentHelper.updateEnchantments(enchantedItem, e -> e.removeIf(validEnchantment::equals));
-
-            ItemStack bookStack = bookItemEntity.getItem().copy();
-            bookStack.shrink(1);
-
-            if (bookStack.isEmpty()) bookItemEntity.discard();
-            else bookItemEntity.setItem(bookStack);
-
-            ItemEntity newItemEntity = new ItemEntity(level, pos.getX() + 0.5, pos.getY() + 0.8, pos.getZ() + 0.5,
-                                                      EnchantmentHelper.createBook(new EnchantmentInstance(validEnchantment, enchantmentLevel)));
-
-            newItemEntity.setDefaultPickUpDelay();
-
-            level.addFreshEntity(newItemEntity);
+            int enchantmentLevel = enchantments.getLevel(validEnchantment);
+            if (enchantmentLevel > max) max = enchantmentLevel;
         }
 
-        if (enchantedItem.is(Items.ENCHANTED_BOOK))
-        {
-            enchantedItem = enchantedItem.transmuteCopy(Items.BOOK);
-        }
-
-        enchantedItem.set(DataComponents.REPAIR_COST, 0);
-        enchantedItemEntity.setPos(pos.getX() + 0.5, pos.getY() + 0.8, pos.getZ() + 0.5);
-
-        enchantedItemEntity.setItem(enchantedItem);
+        return max;
     }
 
     private static void breakAnvil(Level level, BlockPos pos, BlockState state, FallingBlockEntity entity, ServerLevel serverLevel)
