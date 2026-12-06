@@ -1,5 +1,5 @@
 plugins {
-    id 'net.neoforged.moddev'
+    id('net.neoforged.moddev')
 }
 
 neoForge {
@@ -11,7 +11,7 @@ dependencies {
     compileOnly("net.fabricmc:sponge-mixin:${mixin_annotations_version}")
 }
 
-/* Allow other modules to find our src files. */
+// Allow other modules to find our src files.
 configurations {
     commonJava { canBeResolved = false; canBeConsumed = true }
     commonResources { canBeResolved = false; canBeConsumed = true }

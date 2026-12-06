@@ -1,5 +1,5 @@
 modLoader = "javafml"
-loaderVersion = "${neoforge_loader_version}"
+loaderVersion = "[${neoforge_loader_version},)"
 license = "${license}"
 
 [[mods]]
@@ -22,6 +22,6 @@ side = "BOTH"
 [[dependencies.${mod_id}]]
 modId = "minecraft"
 type = "required"
-versionRange = "[${minecraft_version}]"
+versionRange = "[${minecraft_version},)"
 ordering = "NONE"
 side = "BOTH"
