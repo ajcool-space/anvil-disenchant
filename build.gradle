@@ -21,7 +21,7 @@ if (envFile.isPresent()) {
 ext.devClientArgs = (devArgs.username && devArgs.uuid) ? ['--username', devArgs.username, '--uuid', devArgs.uuid] : []
 
 subprojects {
-    apply plugin: 'java-library'
+    apply(plugin: 'java-library')
 
 	version = "${mod_version}+${minecraft_version}"
 
